@@ -13,8 +13,14 @@ import json
 from typing import Any
 
 import lightgbm as lgb
+import xgboost as xgb
+from catboost import CatBoostRegressor
 import numpy as np
 import pandas as pd
+from sklearn.ensemble import ExtraTreesRegressor, HistGradientBoostingRegressor, RandomForestRegressor
+from sklearn.linear_model import Ridge
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 
 from src.cleaning import clean_loads, fit_cleaning_artifacts, identify_clean_target_mask
 from src.config import RANDOM_SEED, REPORTS_DIR, TRAIN_PATH, VAL_PATH, resolve_data_path
@@ -24,6 +30,8 @@ from src.validation import FoldSplit, get_unseen_city_folds
 MI_MODES = ("none", "raw", "rel")
 WINDOWS = ("all", "3m")
 MODELS = ("loglin", "lgbm")
+EXTRA_MODELS = ("ridge", "hgb", "rf", "et", "xgb", "cat", "hybrid", "ensemble")
+ENSEMBLE_MEMBERS = ("lgbm", "xgb", "cat", "hybrid")  # compared at mi=none, window=all
 
 
 def daily_mi_rel(*frames: pd.DataFrame, span: int = 28) -> pd.Series:
@@ -71,8 +79,12 @@ def fit_predict(
     window: str,
     include_quote_signal: bool = False,
     n_estimators: int = 300,
-) -> tuple[np.ndarray, pd.DataFrame]:
+    return_model: bool = False,
+):
     """Fit on raw_tr (training-fold-only statistics) and predict posted_rate for raw_te."""
+    if model == "ensemble":  # simple average of the boosted models
+        outs = [fit_predict(raw_tr, raw_te, mi_rel_map, m, mi_mode, window, include_quote_signal, n_estimators) for m in ENSEMBLE_MEMBERS]
+        return np.mean([o[0] for o in outs], axis=0), outs[0][1]
     if window == "3m":
         last = pd.to_datetime(raw_tr["date"]).max()
         raw_tr = raw_tr[pd.to_datetime(raw_tr["date"]) > last - pd.Timedelta(days=92)]
@@ -98,11 +110,42 @@ def fit_predict(
             return X
 
         Xtr, Xte = mk(ctr), mk(cte)
-        mdl = lgb.LGBMRegressor(
-            n_estimators=n_estimators, learning_rate=0.05, num_leaves=31, min_child_samples=40, subsample=0.85,
-            subsample_freq=1, colsample_bytree=0.85, reg_lambda=2.0, random_state=RANDOM_SEED, n_jobs=4, verbose=-1,
-        ).fit(Xtr, y)
+        if model == "lgbm":
+            mdl = lgb.LGBMRegressor(
+                n_estimators=n_estimators, learning_rate=0.05, num_leaves=31, min_child_samples=40, subsample=0.85,
+                subsample_freq=1, colsample_bytree=0.85, reg_lambda=2.0, random_state=RANDOM_SEED, n_jobs=4, verbose=-1,
+            )
+        elif model == "hgb":
+            mdl = HistGradientBoostingRegressor(max_iter=300, learning_rate=0.05, max_leaf_nodes=31, min_samples_leaf=40, l2_regularization=2.0, random_state=RANDOM_SEED)
+        elif model == "rf":
+            mdl = RandomForestRegressor(n_estimators=150, min_samples_leaf=5, max_features=0.5, n_jobs=4, random_state=RANDOM_SEED)
+        elif model == "et":
+            mdl = ExtraTreesRegressor(n_estimators=150, min_samples_leaf=5, max_features=0.7, n_jobs=4, random_state=RANDOM_SEED)
+        elif model == "ridge":
+            mdl = make_pipeline(StandardScaler(), Ridge(alpha=1.0))
+        elif model == "xgb":
+            mdl = xgb.XGBRegressor(n_estimators=n_estimators, learning_rate=0.05, max_depth=6, min_child_weight=10, subsample=0.85,
+                                   colsample_bytree=0.85, reg_lambda=2.0, random_state=RANDOM_SEED, n_jobs=4, tree_method="hist")
+        elif model == "cat":
+            mdl = CatBoostRegressor(iterations=n_estimators, learning_rate=0.08, depth=6, l2_leaf_reg=3.0, random_seed=RANDOM_SEED,
+                                    verbose=0, thread_count=4, allow_writing_files=False)
+        elif model == "hybrid":
+            # log-linear backbone carries the price level; LightGBM learns the log-residual (interactions)
+            Ltr, Lte = _loglin_design(ctr, mi_mode), _loglin_design(cte, mi_mode)
+            beta = np.linalg.lstsq(Ltr.to_numpy(), np.log(y), rcond=None)[0]
+            base_tr, base_te = Ltr.to_numpy() @ beta, Lte.to_numpy() @ beta
+            res_model = lgb.LGBMRegressor(n_estimators=n_estimators, learning_rate=0.05, num_leaves=31, min_child_samples=40,
+                                          subsample=0.85, subsample_freq=1, colsample_bytree=0.85, reg_lambda=2.0,
+                                          random_state=RANDOM_SEED, n_jobs=4, verbose=-1).fit(Xtr, np.log(y) - base_tr)
+            rpm = np.exp(base_te + res_model.predict(Xte[Xtr.columns]))
+            pred = np.clip(rpm * cte["distance"].to_numpy(), 1.0, None)
+            return (pred, cte, res_model, Xte[Xtr.columns]) if return_model else (pred, cte)
+        else:
+            raise ValueError(model)
+        mdl.fit(Xtr, y)
         rpm = mdl.predict(Xte[Xtr.columns])
+        if return_model:
+            return np.clip(rpm * cte["distance"].to_numpy(), 1.0, None), cte, mdl, Xte[Xtr.columns]
     return np.clip(rpm * cte["distance"].to_numpy(), 1.0, None), cte
 
 
@@ -110,7 +153,10 @@ def score_fold(raw: pd.DataFrame, fold: FoldSplit, mi_rel_map: pd.Series, **cfg:
     pred, cte = fit_predict(raw.iloc[fold.train_idx], raw.iloc[fold.val_idx], mi_rel_map, **cfg)
     y = cte["posted_rate"].to_numpy()
     ok = identify_clean_target_mask(cte).to_numpy()
+    yc, pc = y[ok], pred[ok]
     return {
+        "clean_mape": float(100 * np.mean(np.abs(yc - pc) / yc)),
+        "clean_r2": float(1 - np.sum((yc - pc) ** 2) / np.sum((yc - yc.mean()) ** 2)),
         "clean_mae": float(np.mean(np.abs(y[ok] - pred[ok]))),
         "clean_rmse": float(np.sqrt(np.mean((y[ok] - pred[ok]) ** 2))),
         "raw_mae": float(np.mean(np.abs(y - pred))),
@@ -125,7 +171,8 @@ def main() -> None:
     folds = _month_folds(train)
 
     results = []
-    for model, mi_mode, window in itertools.product(MODELS, MI_MODES, WINDOWS):
+    grid_cfgs = list(itertools.product(MODELS, MI_MODES, WINDOWS)) + [(m, "none", "all") for m in EXTRA_MODELS]
+    for model, mi_mode, window in grid_cfgs:
         cfg = dict(model=model, mi_mode=mi_mode, window=window)
         per = {f.name: score_fold(train, f, rel_map, **cfg) for f in folds}
         monthly = float(np.mean([per[k]["clean_mae"] for k in per if k != "sep_oct"]))
@@ -137,6 +184,10 @@ def main() -> None:
     best = min(results, key=lambda r: r["selection_score"])
     bcfg = {k: best[k] for k in ("model", "mi_mode", "window")}
     print("BEST", bcfg, round(best["selection_score"], 2))
+
+    print("\nACCURACY of best config (clean = non-corrupted loads; raw = all loads):")
+    for k, v in best["folds"].items():
+        print(f"  {k:8s} MAE ${v['clean_mae']:6.1f} RMSE ${v['clean_rmse']:6.1f} MAPE {v['clean_mape']:.2f}% R2 {v['clean_r2']:.4f} | raw MAE ${v['raw_mae']:.1f} | bias ${v['clean_bias']:+.1f}")
 
     # Ablation: quote_signal with the best LightGBM config
     lg = min((r for r in results if r["model"] == "lgbm"), key=lambda r: r["selection_score"])

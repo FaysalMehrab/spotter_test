@@ -17,20 +17,20 @@ Environment: Linux, `.venv`, Python 3.14. Data files are hyphenated (`data/train
 3. The `quote_signal` evidence is mixed in-fold (helps Sep, Jul; hurts Jun, Aug, Oct). Justify exclusion by distribution shift (validation looks like the Aug noise regime; Aug fold RMSE 131 vs 45), not by "collapse".
 4. Ridge baseline is bad (clean RMSE 176 on Sep–Oct). Use a log-linear rpm model instead (clean MAE ~60 vs LightGBM ~42).
 5. `train.py` is too slow (33 min) and selects its config on the same Sep–Oct set it reports.
-6. Repo hygiene: `.gitignore` excluded `reports/`; readme/requirements had wrong filenames and duplicates.
+6. Repo hygiene: `.gitignore` excluded `final_reports/`; readme/requirements had wrong filenames and duplicates.
 7. Scorer metric is hidden and validation labels likely hold the same corruption. Optimise for clean-row error; report raw and clean metrics.
 
 ## Steps
 1. **Features** — remove calendar Fourier/holiday features; keep `dow`/`is_weekend`. Move `haversine_miles` out of `eda.py`.
-2. **Model selection experiment** (`src/experiments.py`, writes `reports/cv_results.json`) over folds Jun, Jul, Aug, Sep, Oct and Sep–Oct:
+2. **Model selection experiment** (`src/experiments.py`, writes `final_reports/cv_results.json`) over folds Jun, Jul, Aug, Sep, Oct and Sep–Oct:
    - market_index variants: none, raw, relative to trailing mean
    - training window: all history vs last 3 months
    - models: log-linear rpm baseline vs a small LightGBM (≤2–3 configs, ~300 trees)
    - plus quote_signal ablation and unseen-city GroupKFold for the chosen config
    - choose by fold average, Sep–Oct weighted most; no tuning on the reported holdout.
 3. **`src/predict.py`** — refit the chosen config on all 48k rows, write `validation_predictions.csv`, and write December predictions to `outputs/december_predictions.csv` (the input file stays untouched). If market_index wins, fill December from the daily means in `validation.csv`. Run `score.py` with hyphenated paths.
-4. **Hygiene** — `.gitignore` (ignore `artifacts/`, `.venv`, caches; track `reports/`), dedupe `requirements.txt`, rewrite `readme.md`, add `tests/test_pipeline.py` (cleaning, temporal split, schema, positive finite predictions).
-5. **Report + Loom** — `scripts/build_report.py` (reportlab PDF: findings, split design, fold table, December chart) and `reports/LOOM_SCRIPT.md`. The Loom recording is done by the user.
+4. **Hygiene** — `.gitignore` (ignore `artifacts/`, `.venv`, caches; track `final_reports/`), dedupe `requirements.txt`, rewrite `readme.md`, add `tests/test_pipeline.py` (cleaning, temporal split, schema, positive finite predictions).
+5. **Report + Loom** — `scripts/build_report.py` (reportlab PDF: findings, split design, fold table, December chart) and `final_reports/LOOM_SCRIPT.md`. The Loom recording is done by the user.
 
 ## Verification
 ```bash

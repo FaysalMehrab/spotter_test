@@ -8,7 +8,7 @@ import numpy as np
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT_DIR / "data"
-REPORTS_DIR = ROOT_DIR / "reports"
+REPORTS_DIR = ROOT_DIR / "final_reports"
 FIGURES_DIR = REPORTS_DIR / "figures"
 ARTIFACTS_DIR = ROOT_DIR / "artifacts"
 SCORER_RESULTS_DIR = ROOT_DIR / "scorer_results"

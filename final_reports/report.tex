@@ -1,0 +1,188 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,graphicx,float,booktabs,array,microtype,hyperref}
+\usepackage{xcolor}
+\hypersetup{colorlinks=true,linkcolor=teal!60!black,urlcolor=teal!60!black}
+\setlength{\parskip}{0.5em}\setlength{\parindent}{0pt}
+\title{Freight Rate Prediction\\\large Approach and Validation}
+\author{Faysal Mehrab Chowdhury\\
+\href{mailto:faysalmehrabchowdhury@gmail.com}{faysalmehrabchowdhury@gmail.com}\\
+\href{https://github.com/FaysalMehrab/spotter_test}{github.com/FaysalMehrab/spotter\_test}}
+\date{}
+\begin{document}
+\maketitle
+
+\section*{Summary}
+I predict the posted rate of 12{,}000 November--December loads from January--October data. On a held-out Sep--Oct test, which has the same
+two-month horizon, the final model misses by about \textbf{\$41 per load (1.7\%, $R^2=0.998$)} on loads averaging about \$2{,}360.
+Four things mattered most: (1) validating strictly forward in time, (2) refusing to use \texttt{quote\_signal}, whose meaning changes from month to month,
+(3) removing the corrupted rows from training, and (4) not letting calendar features pretend that December looks like January.
+
+\section{The problem and what the data looks like}
+Labelled data ends on 31~Oct and the loads to price start on 1~Nov, so this is forecasting. A random split would look excellent and say nothing about
+November and December. Rate per mile falls steadily with distance (correlation about $-0.79$ with log distance), and Reefer and Flatbed loads cost
+more per mile than Dry Van, so I model rate per mile and multiply by distance at the end.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\linewidth]{figures/r1_timeline.png}
+\caption{The average price level drifts through the year, and \texttt{market\_index} does not move with it (it peaks in May--June, then falls much faster than prices do). This slow drift is the main source of uncertainty for Nov--Dec.}
+\end{figure}
+
+\textbf{\texttt{quote\_signal} is a trap.} In Jan--Mar, Jun and Sep it follows rate per mile closely. In Apr, May, Jul and Oct the relationship is flipped
+(it behaves like roughly 4.15 minus the rate). In August it is pure noise. In the validation file it is also noise (correlation with log distance 0.01,
+against about 0.8 in the clean training months) and it is missing from the December inputs.
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\linewidth]{figures/fig1_quote_signal_trap.png}
+\caption{Left: correlation of rate per mile with \texttt{quote\_signal} by month (teal positive, red flipped, amber noise). Right: its correlation with log distance, about zero in validation.}
+\end{figure}
+
+
+\section{Data-quality issues and how I handled them}
+\begin{center}\small
+\begin{tabular}{p{5.2cm}p{3.2cm}p{6.2cm}}
+\toprule
+Issue & Size (train / val) & Treatment \\
+\midrule
+Negative weights (sign flipped) & 292 / 145 rows & \texttt{abs(weight)} plus a flag column \\
+Missing weight & 300 / 165 & Equipment median from the training fold, plus a flag \\
+Missing \texttt{market\_index} & 374 / 249 & Same-day median plus a flag \\
+Corrupted target (rate scaled about 0.2$\times$ or 2--5$\times$) & 670 rows (1.4\%) & Removed from training only, using a robust MAD rule fitted inside each training fold \\
+Cities never seen in training & 8 cities, 12\% of val rows & Use coordinates and route geometry, not city names \\
+\bottomrule
+\end{tabular}
+\end{center}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\linewidth]{figures/r2_data_quality.png}
+\caption{Corrupted targets (left, red = removed from training), weight sign flips before and after (middle), issue counts (right).}
+\end{figure}
+
+The MAD rule removed 677 rows against the 670 that are clearly corrupted, so it is close to exact. I never drop rows from the evaluation side. Instead I
+report error on non-corrupted (``clean'') loads and on all rows, because the validation labels very likely contain the same corruption and nothing can predict it.
+
+\section{Validation design}
+No random K-fold anywhere. Each fold trains on all earlier months and tests on the next one (June, July, August, September, October), plus a two-month
+Sep--Oct holdout that mimics the Nov--Dec job. All cleaning statistics are learned from the training fold only. Unseen-city folds hold out pickup cities
+(and drop them as destinations in training) to check generalisation to new places. I chose the final setup with one rule written down in advance:
+score $=$ half the average monthly error plus half the Sep--Oct error, measured as mean absolute error (MAE) on clean loads. Hyperparameters were not tuned on the holdout.
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\linewidth]{figures/r3_validation_design.png}
+\caption{Folds used for validation. Teal = training months, red = test months, hatched = the real Nov--Dec prediction.}
+\end{figure}
+
+
+\section{Models compared}
+I tried ten model setups: a log-linear model, Ridge, Random Forest, Extra Trees, scikit-learn HistGradientBoosting, LightGBM, XGBoost, CatBoost, a hybrid
+(log-linear backbone plus LightGBM on its residual), and a simple average of the four boosted variants (LightGBM, XGBoost, CatBoost, hybrid). I also tested how to
+use \texttt{market\_index} (raw, relative to its trailing mean, or not at all) and whether to train on all history or only the last three months.
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\linewidth]{figures/r4_model_comparison.png}
+\caption{Left: model families. Right: \texttt{market\_index} and training-window ablation. Teal = Sep--Oct holdout, grey = average of the monthly folds. Lower is better.}
+\end{figure}
+
+\begin{center}\small
+\begin{tabular}{lrrr}
+\toprule
+Model (no \texttt{market\_index}, all history) & Monthly MAE \$ & Sep--Oct MAE \$ & Score \\
+\midrule
+Ensemble (average of 4 boosted) & 66.9 & 40.9 & 53.9 \\
+CatBoost & 67.0 & 41.0 & 54.0 \\
+Hybrid (log-linear + LightGBM) & 67.3 & 41.3 & 54.3 \\
+LightGBM & 67.4 & 41.6 & 54.5 \\
+XGBoost & 67.4 & 41.6 & 54.5 \\
+HistGradientBoosting & 67.6 & 42.1 & 54.9 \\
+Extra Trees & 70.0 & 45.4 & 57.7 \\
+Random Forest & 70.1 & 45.5 & 57.8 \\
+Ridge & 74.1 & 50.8 & 62.4 \\
+Log-linear & 81.2 & 59.9 & 70.6 \\
+\bottomrule
+\end{tabular}
+\end{center}
+\textbf{What I take from it.} All gradient-boosted models land within about \$1 of each other, which is inside the noise, so the choice between them is not a big deal.
+They clearly beat Random Forest, Extra Trees, Ridge and the log-linear model, and the order is the same in the monthly folds, so it is not a one-fold fluke.
+I use the average of four boosted models because it is marginally best by my rule (\$40.9 versus \$41.6 for LightGBM alone) and averaging makes predictions a little more stable.
+The hybrid did not fix the level drift in the early folds; I mention it because it was a reasonable idea that did not pay off.
+
+\textbf{Three decisions that went against my first instinct.}
+\begin{itemize}
+\item \textbf{No calendar/seasonal features.} Day-of-year and holiday terms looked sensible, but with only Jan--Oct in training they map December onto January, the cheapest month.
+In a test they pulled the December lane prediction down by about \$20 (roughly 2.5\%). Only day of week stays (a small, repeatable effect of about $\pm1\%$).
+\item \textbf{No \texttt{market\_index}.} Within one month it tracks rate very well, but across months there is a slow level drift it does not explain (Figure~1).
+Raw \texttt{market\_index} with all history was the worst setup (Sep--Oct error \$116). Raw with only the last three months was close (score 55.8 versus 54.5)
+but worse on Sep--Oct, the closest test to Nov--Dec, and relies on extrapolating the index.
+\item \textbf{No \texttt{quote\_signal}.} It helps in most folds (Sep--Oct error 32.5 with it versus 41.6 without). But in August, the one fold that looks like the
+validation data, it makes things much worse (108 versus 40). I accept a small loss where it works to avoid a big loss where it does not.
+\end{itemize}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.7\linewidth]{figures/r5_quote_signal_ablation.png}
+\caption{Adding \texttt{quote\_signal} helps in informative months and hurts badly in August, the noise regime that validation resembles.}
+\end{figure}
+
+
+\section{How accurate is it?}
+Per test period, on clean loads (bias $=$ average prediction minus actual; the last column includes the corrupted labels):
+\begin{center}\small
+\begin{tabular}{lrrrrrr}
+\toprule
+Test period & MAE \$ & RMSE \$ & MAPE \% & $R^2$ & Bias \$ & MAE all rows \$ \\
+\midrule
+Jun & 149.7 & 187.5 & 5.95 & 0.9827 & -149.6 & 211.3 \\
+Jul & 64.3 & 89.0 & 2.60 & 0.9957 & -52.3 & 118.1 \\
+Aug & 39.3 & 57.2 & 1.67 & 0.9981 & +26.8 & 89.3 \\
+Sep & 43.1 & 65.5 & 1.82 & 0.9978 & -13.8 & 94.4 \\
+Oct & 38.3 & 55.0 & 1.65 & 0.9984 & -17.0 & 98.9 \\
+Sep--Oct holdout & 40.9 & 60.6 & 1.74 & 0.9981 & -16.2 & 96.9 \\
+\bottomrule
+\end{tabular}
+\end{center}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\linewidth]{figures/r6_predicted_vs_actual.png}
+\caption{Sep--Oct holdout: predicted vs actual rate per load (left) and the daily average rate per mile (right).}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\linewidth]{figures/r7_error_breakdown.png}
+\caption{Error is similar across distance bands (slightly higher on short hauls) and highest for Flatbed.}
+\end{figure}
+
+Unseen-city folds give a mean error of \$68, in line with the time-based folds, so new cities are not the main risk. The model is driven mostly by equipment type, route distance and weight (Figure~9).
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.6\linewidth]{figures/r8_feature_importance.png}
+\caption{Mean absolute SHAP contribution (LightGBM member), in dollars of rate per mile.}
+\end{figure}
+
+
+\section{Fixed December chart (produced by the provided \texttt{score.py})}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\linewidth]{figures/score_candidate_december.png}
+\caption{Output of \texttt{score.py} for the fixed Lexington to Fort Wayne Dry Van load.}
+\end{figure}
+
+Predictions run from about \$816 to \$836 (mean about \$827) with a weekly pattern, higher mid-week and lower at the weekend. Dry Van loads of 300--420 miles, scaled to 360 miles,
+averaged about \$847 in September and \$855 in October, so December sits about 3\% lower, in line with the lower market conditions in the validation file.
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\linewidth]{figures/r9_december_band.png}
+\caption{The same prediction with an empirical 90\% band (0.97$\times$ to 1.05$\times$), taken from Jul--Oct out-of-time errors on similar loads (n=1739). This is my own addition; the \texttt{score.py} chart is unchanged.}
+\end{figure}
+
+
+\section{Limitations}
+\begin{itemize}
+\item The biggest unknown is the overall price level in Nov--Dec. In the earliest fold (June) the model under-predicted by about \$150 because rates were rising; in Sep--Oct the average bias is about $-\$16$.
+The 90\% band reflects errors seen in Jul--Oct and would not cover a larger level shift.
+\item About 1.4\% of validation labels are probably corrupted. Error on all rows (about \$97 MAE on Sep--Oct) is therefore much higher than on clean rows.
+\item With more time I would look for a safe way to use \texttt{market\_index} for the within-month signal without the cross-month drift.
+\item I did not try tabular foundation models (for example TabPFN): they need a GPU, carry a non-commercial license, and are not clearly better on forward-in-time splits.
+\end{itemize}
+\end{document}

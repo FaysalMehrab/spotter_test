@@ -18,11 +18,11 @@ The most interesting finding is this column, quote_signal. In some months it fol
 **1:30 - Validation (show the model table, section 4)**
 "For validation I did not use random splits, because that would leak the future. Instead, each fold trains on earlier months and predicts the next month, plus one fold that predicts September and October together, which is the same size as the November-December job. I also tested unseen cities. All cleaning numbers are learned from the training part only."
 
-**1:55 - Model choice (still on the table, then section 5)**
-"I compared a simple linear model and LightGBM, and tried the market index in a few ways. LightGBM without market index won. On the September-October test it is off by about 42 dollars on a 2,360 dollar load, so under 2 percent. A simple average-rate guess is off by 222 dollars. I also removed date features like day of year, because they would make December look like January, which is the cheapest month."
+**1:55 - Model choice (show the model comparison figure, then the accuracy table)**
+"I compared ten setups: a linear model, Ridge, Random Forest, Extra Trees, and four boosted models - LightGBM, XGBoost, CatBoost and scikit-learn boosting - plus a hybrid and an average of the boosted ones. The boosted models are all very close, so I use the average, which is a bit more stable. On the September-October test it is off by about 41 dollars on a 2,360 dollar load - under 2 percent. A simple average-rate guess is off by 222. I also removed date features like day of year, because they would make December look like January, the cheapest month."
 
 **2:15 - Code tour (switch to VS Code, scroll quickly)**
-"In the code: cleaning.py does the cleaning, features.py builds the features, experiments.py runs all the validation and picks the model, and predict.py trains on everything and writes the submission file. Then score.py makes this December chart - a clear weekly pattern around 826 dollars."
+"In the code: cleaning.py does the cleaning, features.py builds the features, experiments.py runs all the validation and picks the model, figures.py makes the charts, and predict.py trains on everything and writes the submission file. Then score.py makes this December chart - a clear weekly pattern around 826 dollars. In my report I also added an honest 90 percent range around it."
 
 **2:30 - Close**
 "The biggest risk is the overall price level in November and December, which I can't see in the training data, and I've said that in the report. Thanks for watching."
