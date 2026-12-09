@@ -5,28 +5,9 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from src.eda import haversine_miles
+from src.config import haversine_miles
 
 EQUIPMENT_CATEGORIES = ("Dry Van", "Flatbed", "Reefer")
-
-US_FREIGHT_HOLIDAYS_2025 = pd.to_datetime(
-    [
-        "2025-01-01",  # New Year's Day
-        "2025-05-26",  # Memorial Day
-        "2025-07-04",  # Independence Day
-        "2025-09-01",  # Labor Day
-        "2025-11-27",  # Thanksgiving
-        "2025-12-25",  # Christmas Day
-    ]
-)
-
-
-def _min_days_to_holiday(dates: pd.Series) -> np.ndarray:
-    """Compute unsigned day distance to the nearest major US freight holiday."""
-    d_days = dates.to_numpy(dtype="datetime64[D]").astype(np.int64)[:, None]
-    h_days = US_FREIGHT_HOLIDAYS_2025.to_numpy(dtype="datetime64[D]").astype(np.int64)[None, :]
-    return np.min(np.abs(d_days - h_days), axis=1)
-
 
 def build_feature_matrix(
     df: pd.DataFrame,
@@ -89,29 +70,12 @@ def build_feature_matrix(
         feat["market_index_was_missing"] = df["market_index_was_missing"].to_numpy(dtype=float)
 
     # Cyclical & holiday calendar features (never raw date ordinal, enabling smooth Dec extrapolation)
-    dates = pd.to_datetime(df["date_dt"])
-    dow = dates.dt.day_of_week.to_numpy(dtype=float)
-    doy = dates.dt.day_of_year.to_numpy(dtype=float)
-    dom = dates.dt.day.to_numpy(dtype=float)
-    days_in_month = dates.dt.days_in_month.to_numpy(dtype=float)
-
+    # Day-of-week only: annual/holiday terms cannot extrapolate to Nov-Dec from Jan-Oct data
+    dow = pd.to_datetime(df["date_dt"]).dt.day_of_week.to_numpy(dtype=float)
     feat["dow"] = dow
     feat["is_weekend"] = (dow >= 5).astype(np.float64)
     feat["dow_sin"] = np.sin(2.0 * np.pi * dow / 7.0)
     feat["dow_cos"] = np.cos(2.0 * np.pi * dow / 7.0)
-
-    feat["doy_sin_1"] = np.sin(2.0 * np.pi * doy / 365.25)
-    feat["doy_cos_1"] = np.cos(2.0 * np.pi * doy / 365.25)
-    feat["doy_sin_2"] = np.sin(4.0 * np.pi * doy / 365.25)
-    feat["doy_cos_2"] = np.cos(4.0 * np.pi * doy / 365.25)
-
-    dom_phase = 2.0 * np.pi * (dom - 1.0) / days_in_month
-    feat["dom_sin"] = np.sin(dom_phase)
-    feat["dom_cos"] = np.cos(dom_phase)
-
-    dist_holiday = _min_days_to_holiday(dates)
-    feat["days_to_holiday"] = np.clip(dist_holiday, 0, 14).astype(np.float64)
-    feat["is_holiday_window"] = (dist_holiday <= 2).astype(np.float64)
 
     if include_quote_signal and "quote_signal" in df.columns:
         feat["quote_signal"] = df["quote_signal"].to_numpy(dtype=float)

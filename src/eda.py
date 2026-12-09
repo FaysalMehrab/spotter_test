@@ -15,8 +15,8 @@ import pandas as pd
 
 from src.config import (
     DECEMBER_INPUTS_PATH,
-    EARTH_RADIUS_MILES,
     FIGURES_DIR,
+    haversine_miles,
     REPORTS_DIR,
     TRAIN_PATH,
     VAL_PATH,
@@ -28,20 +28,6 @@ CORAL = "#C84B31"
 AMBER = "#D9822B"
 SLATE = "#455A60"
 LIGHT_GRID = "#D9E2E4"
-
-
-def haversine_miles(
-    lat1: pd.Series | np.ndarray,
-    lon1: pd.Series | np.ndarray,
-    lat2: pd.Series | np.ndarray,
-    lon2: pd.Series | np.ndarray,
-) -> np.ndarray:
-    """Compute great-circle distance in miles between lat/lon pairs."""
-    lat1_r, lon1_r, lat2_r, lon2_r = map(np.radians, [lat1, lon1, lat2, lon2])
-    dlat = lat2_r - lat1_r
-    dlon = lon2_r - lon1_r
-    a = np.sin(dlat / 2.0) ** 2 + np.cos(lat1_r) * np.cos(lat2_r) * np.sin(dlon / 2.0) ** 2
-    return 2.0 * EARTH_RADIUS_MILES * np.arcsin(np.sqrt(np.clip(a, 0.0, 1.0)))
 
 
 def load_raw_datasets() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:

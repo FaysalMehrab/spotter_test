@@ -1,7 +1,6 @@
-.spotter_env
-artifacts
-reports
+.venv/
+artifacts/
+__pycache__/
+*.pyc
+.pytest_cache/
 
-\__pycache__
-__pycache__
-\__pycache__/
