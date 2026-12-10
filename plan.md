@@ -30,7 +30,7 @@ Environment: Linux, `.venv`, Python 3.14. Data files are hyphenated (`data/train
    - choose by fold average, Sep–Oct weighted most; no tuning on the reported holdout.
 3. **`src/predict.py`** — refit the chosen config on all 48k rows, write `validation_predictions.csv`, and write December predictions to `outputs/december_predictions.csv` (the input file stays untouched). If market_index wins, fill December from the daily means in `validation.csv`. Run `score.py` with hyphenated paths.
 4. **Hygiene** — `.gitignore` (ignore `artifacts/`, `.venv`, caches; track `final_reports/`), dedupe `requirements.txt`, rewrite `readme.md`, add `tests/test_pipeline.py` (cleaning, temporal split, schema, positive finite predictions).
-5. **Report + Loom** — `scripts/build_report.py` (reportlab PDF: findings, split design, fold table, December chart) and `final_reports/LOOM_SCRIPT.md`. The Loom recording is done by the user.
+5. **Report + Loom** — `scripts/build_report.py` (reportlab PDF: findings, split design, fold table, December chart) and `final_reports/Project_Study_Guide_and_Loom_Script.pdf`. The Loom recording is done by the user.
 
 ## Verification
 ```bash

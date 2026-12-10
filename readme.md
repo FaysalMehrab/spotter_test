@@ -29,6 +29,7 @@ That is all that is needed to reproduce the submission. Optional steps for the r
 python -m src.eda                    # exploratory figures
 python -m src.figures                # report figures + December uncertainty band
 python scripts/build_report.py       # PDF report
+python scripts/build_study_guide.py  # study guide + Loom script PDF
 python scripts/build_report_tex.py   # LaTeX report (then: cd final_reports && pdflatex report.tex)
 python -m pytest tests -v            # tests
 ```
@@ -43,7 +44,7 @@ python -m pytest tests -v            # tests
 | `scorer_results/candidate_december.png` | The chart produced by the provided `score.py` |
 | `final_reports/Spotter_ML_Assessment_Report.pdf` | Report: findings, validation design, results |
 | `final_reports/cv_results.json` | Every validation number behind the report |
-| `final_reports/LOOM_SCRIPT.md` | Talking points for the video walkthrough |
+| `final_reports/Project_Study_Guide_and_Loom_Script.pdf` | Personal study guide, interview Q&A and the Loom script |
 
 ## How it works, in short
 
